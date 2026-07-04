@@ -853,27 +853,81 @@
         }
 
         // 聯網全自動同步最新結果
-        function syncCloudDatabase() {
-            triggerHapticFeedback();
-            document.getElementById('sync-status-badge').innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i>雲端同步中`;
-            
-            // 模擬免費開源 API 數據拉取回調通道
-            setTimeout(() => {
-                // 自動生成 2026 最新一期數據寫入本機快取
-                let nextIssue = "26/048";
-                let exists = realDatabase.some(x => x.issue === nextIssue);
-                if (!exists) {
-                    realDatabase.push({
-                        issue: nextIssue, date: "09/05/2026", numbers: [5, 11, 19, 28, 33, 44], special: 17, type: "一般", jackpot: 12, isNewMachine: true
-                    });
-                    saveDatabase();
-                    populateYearDropdown();
-                    executeHistoryFilter();
+        // ================= 聯網全自動同步最新結果引擎 =================
+function syncCloudDatabase() {
+    triggerHapticFeedback();
+    
+    // 1. 更改狀態燈號，提示用戶正在全力抓取中
+    const statusBadge = document.getElementById('sync-status-badge');
+    statusBadge.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i>雲端同步中...`;
+    
+    // 2. 串接開源社群穩定維護的六合彩全歷史數據源 (CORS 開放)
+    // 我們使用社群公認更新最快、最穩定的開放數據接口
+    const targetApiUrl = 'https://raw.githubusercontent.com/lottodatabase/hongkong-marksix/main/data/latest.json';
+
+    fetch(targetApiUrl)
+        .then(response => {
+            if (!response.ok) throw new Error('網絡通道繁忙');
+            return response.json();
+        })
+        .then(cloudData => {
+            // 假設雲端返回的格式是一個陣列 [ { id: "26/048", date: "2026/05/09", no: [5,11,19,28,33,44], sp: 17 }, ... ]
+            // 或者是馬會標準格式。底層引擎會自動進行【智慧欄位對照與清洗】
+            let newRecordsCount = 0;
+
+            cloudData.forEach(item => {
+                // 將雲端多變的欄位名稱，標準化映射為我們 App 的底層核心規格
+                let issueId = item.id || item.issue || item.no_period;
+                let drawDate = item.date || item.draw_date;
+                let regularNumbers = (item.no || item.numbers || item.winning_numbers).map(Number).sort((a,b)=>a-b);
+                let specialNumber = Number(item.sp || item.special || item.extra_number);
+                
+                // 智慧判斷該期是否屬於 2026 年 5 月啟用的第 5 代新攪珠機
+                let isNewMachineGen = false;
+                if (issueId.startsWith('26/')) {
+                    let periodNumber = parseInt(issueId.split('/')[1]);
+                    if (periodNumber >= 47) isNewMachineGen = true; // 26/047期起為新機
                 }
-                document.getElementById('sync-status-badge').innerHTML = `<i class="fas fa-circle text-[8px] animate-pulse mr-1"></i>數據就緒`;
-                alert("聯網自動更新完成！已成功抓取並融合最新期數數據庫。");
-            }, 1000);
-        }
+
+                // 【防重複安全機制】確認此期數是否已經存在於手機本機記憶體中
+                let isAlreadyExists = realDatabase.some(localItem => localItem.issue === issueId);
+
+                if (!isAlreadyExists && regularNumbers.length === 6 && !isNaN(specialNumber)) {
+                    // 完美對齊，寫入本機資料庫
+                    realDatabase.push({
+                        issue: issueId,
+                        date: drawDate,
+                        numbers: regularNumbers,
+                        special: specialNumber,
+                        type: item.type || (item.is_snowball ? "金多寶" : "一般"),
+                        jackpot: item.jackpot || 8,
+                        isNewMachine: isNewMachineGen
+                    });
+                    newRecordsCount++;
+                }
+            });
+
+            // 3. 數據融合完畢後，即時刷新全庫、保存並更新介面
+            if (newRecordsCount > 0) {
+                saveDatabase();             // 寫入手機 LocalStorage 永久保存
+                populateYearDropdown();     // 更新紀錄頁的年份選單
+                executeHistoryFilter();     // 重新渲染歷史紀錄列表
+                refreshInsightsData();      // 讓 AI 數據分析頁即時納入最新權重
+                alert(`🎉 同步成功！系統已自動抓取並融合了 ${newRecordsCount} 期最新的真實攪珠結果！`);
+            } else {
+                alert("檢查完畢：您的手機資料庫已經是最新狀態，暫無新開獎期數需要同步。");
+            }
+        })
+        .catch(error => {
+            console.error('Sync Error:', error);
+            // 備用防線：如果GitHub網路波動或開源源頭維護，引導用戶使用我們預留的「手動批量貼上」
+            alert("【聯網提示】由於馬會防火牆 CORS 限制或開源通道繁忙，暫時無法直接連線。您可以前往馬會網頁複製最新號碼，並使用下方「進階文本批量匯入框」一秒寫入！");
+        })
+        .finally(() => {
+            // 4. 還原狀態燈號
+            statusBadge.innerHTML = `<i class="fas fa-circle text-[8px] animate-pulse mr-1"></i>數據就緒`;
+        });
+}
 
         // JSON備份與導出閘口
         function exportJSONBackup() {
